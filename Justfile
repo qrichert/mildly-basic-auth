@@ -8,6 +8,8 @@ clean:
     cargo clean
 
 demo:
+    # Try it at http://localhost:8000
+    # For a different port, set MBA_ADDRESS=0.0.0.0:<PORT>
     MBA_PASSWORD=foo MBA_UPSTREAM=https://example.com just run
 
 alias r := run
