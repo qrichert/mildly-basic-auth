@@ -1,6 +1,6 @@
 [package]
 name = "mildly-basic-auth"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 authors = ["Quentin Richert <noreply@richert.co>"]
 description = "Basic auth with nicer UX."
@@ -22,19 +22,19 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
 [dependencies]
 # Web framework: routing, middleware, request/response types.
 axum = "0.8.9"
-# The reverse proxy itself (WebSocket-aware, streaming); `Rfc9110Layer`
-# strips hop-by-hop headers.
-axum-reverse-proxy = "1.3.0"
+# The streaming reverse proxy strips hop-by-hop headers while
+# preserving WebSocket upgrades.
+axum-reverse-proxy = "3.0.0"
 # Session-token digest with built-in constant-time equality.
-blake3 = "1.8.5"
+blake3 = "1.8.9"
 # Encoding-aware `Cookie` header parsing (`percent-encode` decodes names
 # too, so `mba` can't be smuggled past stripping as `m%62a`).
-cookie = { version = "0.18.1", features = ["percent-encode"] }
+cookie = { version = "0.18.4", features = ["percent-encode"] }
 # Parse the `application/x-www-form-urlencoded` login body (no serde).
-form_urlencoded = "1.2.2"
+form_urlencoded = "1.2.3"
 # Async runtime.
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
 
 [dev-dependencies]
 # HTTP client for the integration tests; no TLS (loopback HTTP only).
-reqwest = { version = "0.13.4", default-features = false }
+reqwest = { version = "0.13.5", default-features = false }

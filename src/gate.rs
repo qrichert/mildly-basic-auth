@@ -7,7 +7,7 @@
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
-use axum::http::header::{COOKIE, HOST, SET_COOKIE};
+use axum::http::header::{ALLOW, COOKIE, HOST, MAX_FORWARDS, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::uri::Authority;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -38,15 +38,17 @@ const FORWARDED: HeaderName = HeaderName::from_static("forwarded");
 
 /// Authenticate, then either transparently proxy or serve the wall.
 ///
-/// The request is split once. On the authenticated path the body is
-/// reattached untouched and streamed to the upstream; only the
-/// unauthenticated `POST` branch consumes the body, which never reaches
-/// the upstream.
+/// The request is split once. Proxied bodies are reattached untouched
+/// and streamed to the upstream. Only the unauthenticated `POST` branch
+/// consumes the body, which never reaches the upstream.
 pub async fn gate(State(config): State<Config>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
 
     let cookies = parse_cookies(&parts.headers);
     if authenticate(&cookies, config.sessions()) {
+        if let Some(response) = handle_max_forwards(&mut parts) {
+            return response;
+        }
         sanitize_request_headers(&mut parts, &cookies);
         return next.run(Request::from_parts(parts, body)).await;
     }
@@ -63,6 +65,29 @@ pub async fn gate(State(config): State<Config>, request: Request, next: Next) ->
     }
 
     wall_response(config.wall().clone())
+}
+
+/// Count this hop for `OPTIONS` and `TRACE`. At zero we must answer
+/// locally (RFC 9110 §7.6.2), after the password check.
+fn handle_max_forwards(parts: &mut Parts) -> Option<Response> {
+    if !matches!(parts.method, Method::OPTIONS | Method::TRACE) {
+        return None;
+    }
+
+    let limit = parts.headers.get_mut(MAX_FORWARDS)?;
+    let remaining = limit.to_str().ok()?.parse::<u32>().ok()?;
+    if remaining > 0 {
+        *limit = (remaining - 1).into();
+        return None;
+    }
+
+    // A local `TRACE` echo could disclose credentials in the request.
+    let status = if parts.method == Method::TRACE {
+        StatusCode::METHOD_NOT_ALLOWED
+    } else {
+        StatusCode::OK
+    };
+    Some((status, [(ALLOW, "GET, HEAD, OPTIONS")]).into_response())
 }
 
 /// Rewrite the outgoing headers of an authenticated request: strip our

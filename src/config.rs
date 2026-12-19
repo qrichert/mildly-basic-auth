@@ -94,9 +94,8 @@ pub struct Config {
     /// the process environment.
     sessions: Vec<Hash>,
     /// Validated absolute `http(s)://host[:port]` upstream. Stored as a
-    /// `String` (not `Uri`) because `ReverseProxy::new` takes one generic
-    /// `S: Into<String>` for both arguments; a `&Uri` would not satisfy
-    /// that bound.
+    /// `String` because `ReverseProxy::new` takes an `Into<String>`
+    /// target and a `&Uri` would not satisfy that bound.
     upstream: String,
     /// Password page rendered once at startup without a login error.
     /// `Bytes` keeps per-response and per-state clones cheap despite the
@@ -502,10 +501,10 @@ fn validate_address(address: &str) -> Result<SocketAddr, ConfigError> {
 
 /// Validate `upstream` as an absolute `http(s)://host[:port]` URL.
 ///
-/// Strictness matters: `http::Uri` parses relative refs like `/foo` or
-/// `example:8080` that carry no authority, and `axum-reverse-proxy` then
-/// `.expect()`s an authority and **panics** at request time. We reject
-/// anything that isn't an absolute HTTP(S) URL up front.
+/// `http::Uri` accepts relative references like `/foo`, but
+/// `ReverseProxy::new` panics if the target has no authority. Reject
+/// anything other than an absolute HTTP(S) URL before building the
+/// proxy so the caller gets a configuration error.
 ///
 /// # Examples
 ///

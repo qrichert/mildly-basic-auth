@@ -17,19 +17,25 @@ pub use config::{Config, ConfigError};
 
 use axum::Router;
 use axum::middleware::from_fn_with_state;
-use axum_reverse_proxy::{ReverseProxy, Rfc9110Layer};
+use axum_reverse_proxy::{ProxyPolicy, ReverseProxy, XForwardedFor};
 
 /// Build the application: the reverse proxy wrapped by the gate.
 ///
-/// The proxy is mounted at `/` so every path is forwarded. `Rfc9110Layer`
-/// strips hop-by-hop headers (the base proxy does not) while preserving
-/// the WebSocket upgrade handshake. The gate is the outermost layer, so it
-/// decides passthrough-vs-wall before the proxy ever sees a request.
+/// Mount at `/` so every path goes through the gate before reaching
+/// the proxy. The proxy strips hop-by-hop headers in both directions
+/// while preserving the WebSocket upgrade handshake.
 pub fn build_app(config: Config) -> Router {
+    let policy = ProxyPolicy::new()
+        // Keep the existing `Via` identity for loop detection.
+        .with_via("proxy")
+        // The gate already sanitized the forwarding headers. Don't
+        // add client IPs even if the server provides `ConnectInfo`.
+        .with_x_forwarded_for(XForwardedFor::Preserve);
+
     // `config.upstream()` is borrowed only for this statement; `config`
     // is then moved into the gate's state below.
-    let proxy: Router = ReverseProxy::new("/", config.upstream()).into();
-    proxy
-        .layer(Rfc9110Layer::new())
-        .layer(from_fn_with_state(config, gate::gate))
+    let proxy: Router = ReverseProxy::new("/", config.upstream())
+        .with_policy(policy)
+        .into();
+    proxy.layer(from_fn_with_state(config, gate::gate))
 }

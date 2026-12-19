@@ -105,7 +105,10 @@ async fn spawn_with_passwords(passwords: &[&str]) -> Harness {
     let config = Config::from_passwords(passwords, &format!("http://{up_addr}")).unwrap();
     let gate_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gate_addr = gate_listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(gate_listener, build_app(config)).await.unwrap() });
+    // Expose the peer address so a proxy that regenerates client IP
+    // headers after the gate strips them cannot pass unnoticed.
+    let gate = build_app(config).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::spawn(async move { axum::serve(gate_listener, gate).await.unwrap() });
 
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -447,6 +450,112 @@ async fn spoofed_client_ip_forwarding_is_stripped() {
     let last = h.upstream.last();
     assert!(last.headers.get("x-forwarded-for").is_none());
     assert!(last.headers.get("forwarded").is_none());
+}
+
+#[tokio::test]
+async fn via_tracks_request_and_response_hops_separately() {
+    let h = spawn().await;
+    let resp = h
+        .client
+        .get(&h.base)
+        .header("cookie", format!("mba={}", valid_token()))
+        .header("via", "1.1 edge")
+        .send()
+        .await
+        .unwrap();
+
+    let last = h.upstream.last();
+    assert_eq!(last.headers.get("via").unwrap(), "1.1 edge, 1.1 proxy");
+    assert_eq!(resp.headers().get("via").unwrap(), "1.1 proxy");
+}
+
+#[tokio::test]
+async fn via_loop_is_rejected_before_reaching_upstream() {
+    let h = spawn().await;
+    let resp = h
+        .client
+        .get(&h.base)
+        .header("cookie", format!("mba={}", valid_token()))
+        .header("via", "1.1 proxy, 1.1 edge")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 508);
+    assert_eq!(h.upstream.hits(), 0);
+}
+
+#[tokio::test]
+async fn max_forwards_cannot_bypass_the_wall() {
+    let h = spawn().await;
+    let resp = h
+        .client
+        .request(Method::OPTIONS, &h.base)
+        .header("max-forwards", "0")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 401);
+    assert_eq!(h.upstream.hits(), 0);
+}
+
+#[tokio::test]
+async fn options_at_zero_max_forwards_is_answered_locally() {
+    let h = spawn().await;
+    let resp = h
+        .client
+        .request(Method::OPTIONS, &h.base)
+        .header("cookie", format!("mba={}", valid_token()))
+        .header("max-forwards", "0")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers().get("allow").unwrap(), "GET, HEAD, OPTIONS");
+    assert_eq!(h.upstream.hits(), 0);
+}
+
+#[tokio::test]
+async fn trace_at_zero_max_forwards_is_rejected_without_echoing() {
+    let h = spawn().await;
+    let resp = h
+        .client
+        .request(Method::TRACE, &h.base)
+        .header("cookie", format!("mba={}", valid_token()))
+        .header("max-forwards", "0")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 405);
+    assert_eq!(resp.headers().get("allow").unwrap(), "GET, HEAD, OPTIONS");
+    assert!(resp.bytes().await.unwrap().is_empty());
+    assert_eq!(h.upstream.hits(), 0);
+}
+
+#[tokio::test]
+async fn max_forwards_is_decremented_only_for_options_and_trace() {
+    for (method, expected) in [
+        (Method::OPTIONS, "0"),
+        (Method::TRACE, "0"),
+        (Method::GET, "1"),
+    ] {
+        let h = spawn().await;
+        h.client
+            .request(method, &h.base)
+            .header("cookie", format!("mba={}", valid_token()))
+            .header("max-forwards", "1")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(
+            h.upstream.last().headers.get("max-forwards").unwrap(),
+            expected
+        );
+    }
 }
 
 #[tokio::test]
