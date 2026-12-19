@@ -15,9 +15,18 @@ mod gate;
 
 pub use config::{Config, ConfigError};
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::Router;
+use axum::extract::Request;
+use axum::http::header::{SEC_WEBSOCKET_KEY, UPGRADE};
 use axum::middleware::from_fn_with_state;
 use axum_reverse_proxy::{ProxyPolicy, ReverseProxy, XForwardedFor};
+use hyper_rustls::HttpsConnectorBuilder;
+use hyper_rustls::builderstates::WantsSchemes;
+use hyper_util::client::legacy::{Client, connect::HttpConnector};
+use hyper_util::rt::TokioExecutor;
 
 /// Build the application: the reverse proxy wrapped by the gate.
 ///
@@ -25,6 +34,10 @@ use axum_reverse_proxy::{ProxyPolicy, ReverseProxy, XForwardedFor};
 /// the proxy. The proxy strips hop-by-hop headers in both directions
 /// while preserving the WebSocket upgrade handshake.
 pub fn build_app(config: Config) -> Router {
+    build_app_with_upgrade_tls(config, HttpsConnectorBuilder::new().with_webpki_roots())
+}
+
+fn build_app_with_upgrade_tls(config: Config, tls: HttpsConnectorBuilder<WantsSchemes>) -> Router {
     let policy = ProxyPolicy::new()
         // Keep the existing `Via` identity for loop detection.
         .with_via("proxy")
@@ -32,10 +45,151 @@ pub fn build_app(config: Config) -> Router {
         // add client IPs even if the server provides `ConnectInfo`.
         .with_x_forwarded_for(XForwardedFor::Preserve);
 
-    // `config.upstream()` is borrowed only for this statement; `config`
-    // is then moved into the gate's state below.
-    let proxy: Router = ReverseProxy::new("/", config.upstream())
-        .with_policy(policy)
-        .into();
+    let upstream = config.upstream();
+    let regular = ReverseProxy::new("/", upstream).with_policy(policy.clone());
+    let proxy = if upstream.starts_with("https://") {
+        // HTTP/2 drops `Connection` and `Upgrade`. Keep upgrades out of
+        // the ordinary client's pool, where TLS can negotiate HTTP/2.
+        let regular = Arc::new(regular);
+        let upgrades = Arc::new(
+            ReverseProxy::new_with_client("/", upstream, upgrade_client(tls)).with_policy(policy),
+        );
+        Router::new().fallback(move |request: Request| async move {
+            // Leave handshake validation to the proxy.
+            let headers = request.headers();
+            let proxy = if headers.contains_key(UPGRADE) && headers.contains_key(SEC_WEBSOCKET_KEY)
+            {
+                upgrades
+            } else {
+                regular
+            };
+            proxy.proxy_request(request).await
+        })
+    } else {
+        regular.into()
+    };
     proxy.layer(from_fn_with_state(config, gate::gate))
+}
+
+fn upgrade_client(
+    tls: HttpsConnectorBuilder<WantsSchemes>,
+) -> Client<hyper_rustls::HttpsConnector<HttpConnector>, axum::body::Body> {
+    // Let the TLS wrapper handle the scheme. Match the proxy's TCP
+    // settings for low latency and long-lived WebSocket connections.
+    let mut tcp = HttpConnector::new();
+    tcp.enforce_http(false);
+    tcp.set_nodelay(true);
+    tcp.set_keepalive(Some(Duration::from_secs(60)));
+    tcp.set_connect_timeout(Some(Duration::from_secs(10)));
+    let connector = tls.https_only().enable_http1().wrap_connector(tcp);
+    // A successful upgrade consumes its connection. Don't pool failed
+    // handshakes either.
+    Client::builder(TokioExecutor::new())
+        .pool_max_idle_per_host(0)
+        .build(connector)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig, crypto::aws_lc_rs};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn websocket_upgrade_uses_http1_when_tls_upstream_prefers_http2() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = format!("https://{}", upstream.local_addr().unwrap());
+        let (acceptor, tls) = loopback_tls();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/chat", listener.local_addr().unwrap());
+        let config = Config::from_values("hunter2", &target).unwrap();
+        let app =
+            build_app_with_upgrade_tls(config, HttpsConnectorBuilder::new().with_tls_config(tls));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // Bound both sides so a lost handshake or stalled tunnel fails
+        // the test instead of leaving a socket waiting forever.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(serve_websocket(upstream, acceptor), open_websocket(&url));
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Trust only the ephemeral loopback certificate in this test.
+    fn loopback_tls() -> (TlsAcceptor, ClientConfig) {
+        let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let cert = key.cert.der().clone();
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let client = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut server = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert],
+                key.signing_key.serialize_der().try_into().unwrap(),
+            )
+            .unwrap();
+        server.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        (TlsAcceptor::from(Arc::new(server)), client)
+    }
+
+    /// Use the handshake key and accept value from RFC 6455 §1.3.
+    async fn serve_websocket(upstream: TcpListener, acceptor: TlsAcceptor) {
+        let (socket, _) = upstream.accept().await.unwrap();
+        let tls = acceptor.accept(socket).await.unwrap();
+        assert_ne!(tls.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
+        let mut stream = BufReader::new(tls);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(stream.read_line(&mut headers).await.unwrap(), 0);
+        }
+        assert!(headers.starts_with("GET /chat HTTP/1.1\r\n"));
+        let headers = headers.to_ascii_lowercase();
+        assert!(headers.contains("\r\nconnection: upgrade\r\n"));
+        assert!(headers.contains("\r\nupgrade: websocket\r\n"));
+        stream
+            .write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n\
+                  Upgrade: websocket\r\n\
+                  Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        // A masked empty ping from the client requires an empty pong.
+        let mut ping = [0; 6];
+        stream.read_exact(&mut ping).await.unwrap();
+        assert_eq!(ping, [0x89, 0x80, 1, 2, 3, 4]);
+        stream.write_all(&[0x8a, 0]).await.unwrap();
+        stream.shutdown().await.unwrap();
+    }
+
+    async fn open_websocket(url: &str) {
+        let response = reqwest::Client::new()
+            .get(url)
+            .header("cookie", format!("mba={}", blake3::hash(b"hunter2")))
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 101);
+        let mut stream = response.upgrade().await.unwrap();
+        stream.write_all(&[0x89, 0x80, 1, 2, 3, 4]).await.unwrap();
+        let mut pong = [0; 2];
+        stream.read_exact(&mut pong).await.unwrap();
+        assert_eq!(pong, [0x8a, 0]);
+    }
 }

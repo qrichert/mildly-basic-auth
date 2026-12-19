@@ -1,9 +1,10 @@
 //! The authentication gate.
 //!
-//! Wraps the reverse proxy: authenticated requests pass through
-//! transparently (body untouched); everything else meets the password
-//! wall. The gate reads only the `Cookie` *header* on the fast path, so
-//! streaming, `WebSockets`, and SSE are preserved.
+//! Unauthenticated requests meet the password wall. After checking
+//! the session cookie, the gate answers `OPTIONS` and `TRACE` locally
+//! if the incoming `Max-Forwards` is zero. It forwards other
+//! authenticated requests without reading the body, preserving
+//! streaming, `WebSockets` and SSE.
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
@@ -74,10 +75,11 @@ fn handle_max_forwards(parts: &mut Parts) -> Option<Response> {
         return None;
     }
 
-    let limit = parts.headers.get_mut(MAX_FORWARDS)?;
+    let limit = parts.headers.get(MAX_FORWARDS)?;
     let remaining = limit.to_str().ok()?.parse::<u32>().ok()?;
     if remaining > 0 {
-        *limit = (remaining - 1).into();
+        // Replace all occurrences so every recipient sees one limit.
+        parts.headers.insert(MAX_FORWARDS, (remaining - 1).into());
         return None;
     }
 

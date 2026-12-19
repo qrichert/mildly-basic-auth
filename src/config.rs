@@ -522,11 +522,17 @@ fn validate_upstream(upstream: &str) -> Result<String, ConfigError> {
     }
 
     let invalid = |reason: &'static str| ConfigError::InvalidUpstream {
-        value: upstream.to_string(),
+        // A malformed URL can contain credentials even when its
+        // authority cannot be parsed. Redact any candidate in errors.
+        value: if upstream.contains('@') {
+            "<redacted>".to_string()
+        } else {
+            upstream.to_string()
+        },
         reason,
     };
 
-    let uri: Uri = upstream.parse().map_err(|_| invalid("not a valid URL"))?;
+    let mut uri: Uri = upstream.parse().map_err(|_| invalid("not a valid URL"))?;
 
     if !matches!(uri.scheme_str(), Some("http" | "https")) {
         return Err(invalid("scheme must be http or https"));
@@ -559,6 +565,16 @@ fn validate_upstream(upstream: &str) -> Result<String, ConfigError> {
     };
     if host_port != canonical {
         return Err(invalid("invalid host or port"));
+    }
+
+    if host_port != authority {
+        // The proxy uses the full authority for `Host`.
+        let authority = host_port
+            .parse()
+            .map_err(|_| invalid("invalid host or port"))?;
+        let mut parts = uri.into_parts();
+        parts.authority = Some(authority);
+        uri = Uri::from_parts(parts).map_err(|_| invalid("not a valid URL"))?;
     }
 
     // Normalized form. The proxy trims any trailing slash when joining
@@ -1109,6 +1125,36 @@ mod tests {
     #[test]
     fn https_upstream_is_accepted() {
         assert!(Config::from_values("hunter2", "https://app.example.com").is_ok());
+    }
+
+    #[test]
+    fn upstream_userinfo_is_removed_from_the_authority() {
+        let config = Config::from_values(
+            "hunter2",
+            "https://user:upstream-secret@[::1]:080/users/@alice?mail=alice@example.com",
+        )
+        .unwrap();
+        assert_eq!(
+            config.upstream(),
+            "https://[::1]:080/users/@alice?mail=alice@example.com"
+        );
+        assert!(!format!("{config:?}").contains("upstream-secret"));
+    }
+
+    #[test]
+    fn upstream_userinfo_is_redacted_from_validation_errors() {
+        let error =
+            Config::from_values("hunter2", "http://user:upstream-secret@host:abc").unwrap_err();
+        assert!(!error.to_string().contains("upstream-secret"));
+        assert!(!format!("{error:?}").contains("upstream-secret"));
+    }
+
+    #[test]
+    fn upstream_userinfo_is_redacted_from_parse_errors() {
+        let error =
+            Config::from_values("hunter2", "http://user:upstream-secret@bad host").unwrap_err();
+        assert!(!error.to_string().contains("upstream-secret"));
+        assert!(!format!("{error:?}").contains("upstream-secret"));
     }
 
     #[test]

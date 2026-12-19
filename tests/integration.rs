@@ -559,6 +559,28 @@ async fn max_forwards_is_decremented_only_for_options_and_trace() {
 }
 
 #[tokio::test]
+async fn duplicate_max_forwards_uses_first_value_and_replaces_all_values() {
+    let h = spawn().await;
+    h.client
+        .request(Method::OPTIONS, &h.base)
+        .header("cookie", format!("mba={}", valid_token()))
+        .header("max-forwards", "1")
+        .header("max-forwards", "2")
+        .send()
+        .await
+        .unwrap();
+
+    let recorded = h.upstream.last();
+    let values: Vec<_> = recorded
+        .headers
+        .get_all("max-forwards")
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect();
+    assert_eq!(values, ["0"]);
+}
+
+#[tokio::test]
 async fn hop_by_hop_headers_are_stripped() {
     let h = spawn().await;
     // Raw request so we can inject a `Connection`-listed hop-by-hop header
