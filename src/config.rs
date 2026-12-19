@@ -1299,9 +1299,7 @@ mod tests {
     #[test]
     fn passwords_from_env_keeps_empty_values_for_later_filtering() {
         // The scanner is not where empties are dropped; the constructor is.
-        let vars = [("MBA_PASSWORD_BOB", "")]
-            .into_iter()
-            .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let vars = std::iter::once((OsString::from("MBA_PASSWORD_BOB"), OsString::new()));
         assert_eq!(passwords_from_env(vars), [String::new()]);
     }
 

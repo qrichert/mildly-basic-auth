@@ -42,7 +42,7 @@ const FORWARDED: HeaderName = HeaderName::from_static("forwarded");
 /// reattached untouched and streamed to the upstream; only the
 /// unauthenticated `POST` branch consumes the body, which never reaches
 /// the upstream.
-pub(crate) async fn gate(State(config): State<Config>, request: Request, next: Next) -> Response {
+pub async fn gate(State(config): State<Config>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
 
     let cookies = parse_cookies(&parts.headers);
