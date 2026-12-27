@@ -1,6 +1,9 @@
+# Build against the same Debian release that supplies glibc at runtime.
+ARG DEBIAN_RELEASE=trixie
+
 # Build stage: compile a release binary. `src/template.html` is embedded
 # at compile time (`include_str!`), so the runtime image needs no assets.
-FROM rust:1-bookworm AS builder
+FROM rust:1-${DEBIAN_RELEASE} AS builder
 WORKDIR /build
 COPY . .
 RUN cargo build --release --all-features
@@ -9,7 +12,7 @@ RUN cargo build --release --all-features
 # under the proxy's multi-threaded allocation, and the stack is pure-Rust
 # rustls so Alpine's usual payoff doesn't apply). `ca-certificates` is for
 # future HTTPS upstreams.
-FROM debian:bookworm-slim
+FROM debian:${DEBIAN_RELEASE}-slim
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
