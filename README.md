@@ -69,6 +69,12 @@ Everything else follows from that:
 - Authenticated traffic passes through untouched, streaming and
   WebSockets included.
 
+### Non-goals
+
+General traffic controls such as rate limiting and host allow-listing
+belong at the edge, not here. Also deliberately out of scope: LDAP,
+OAuth, an admin panel, policy rules, Redis, MFA/TOTP, and SSO.
+
 ## Cookbook
 
 Images are published to Docker Hub as [`qrichert/mildly-basic-auth`] and
@@ -323,32 +329,6 @@ Text marker values are escaped only for HTML text and quoted
 attributes—not JavaScript, CSS, or URLs. `{{ICON}}` is inserted
 verbatim. Custom HTML is public before authentication: keep it
 self-contained and never put secrets in it.
-
-## Roadmap
-
-v0 remains plain-passwords-in-environment-variables and deliberately
-small. Planned next:
-
-- **More auth methods:** pre-hashed passwords, and possibly a
-  header-only bearer-token check. Pre-hashed passwords will be
-  BLAKE3-only — the login path hashes with BLAKE3 and the cookie _is_
-  that digest, so no other algorithm could match. A possible explicit
-  format is `blake3:<hex>`; the exact syntax remains undecided. A
-  pre-hash is still a password-equivalent bearer secret: it keeps the
-  plaintext out of configuration but does not make configuration
-  disclosure harmless.
-- **Config beyond env vars:** an env file or a YAML config file (via
-  `MBA_CONFIG_FILE` or discovery).
-- **More settings:** auth method, logging on/off, session lifetime.
-- **Authentication hardening:** optional failed-login throttling, once
-  trusted client-IP handling is configurable.
-
-### Non-goals
-
-General traffic controls such as rate limiting and host allow-listing
-belong at the edge, not here. Also deliberately out of scope,
-permanently: LDAP, OAuth, an admin panel, policy rules, Redis, MFA/TOTP,
-and SSO.
 
 ## Installation
 
