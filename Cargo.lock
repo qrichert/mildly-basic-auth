@@ -854,6 +854,7 @@ dependencies = [
  "hyper-util",
  "rcgen",
  "reqwest",
+ "rustls",
  "tokio",
  "tokio-rustls",
 ]

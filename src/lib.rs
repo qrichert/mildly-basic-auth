@@ -27,14 +27,28 @@ use hyper_rustls::HttpsConnectorBuilder;
 use hyper_rustls::builderstates::WantsSchemes;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::TokioExecutor;
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 
 /// Build the application: the reverse proxy wrapped by the gate.
 ///
 /// Mount at `/` so every path goes through the gate before reaching
 /// the proxy. The proxy strips hop-by-hop headers in both directions
 /// while preserving the WebSocket upgrade handshake.
+///
+/// # Panics
+///
+/// Panics if the installed TLS provider does not support any of the
+/// default protocol versions in `rustls`.
 pub fn build_app(config: Config) -> Router {
-    build_app_with_upgrade_tls(config, HttpsConnectorBuilder::new().with_webpki_roots())
+    // Match the regular proxy client, which honors the application's
+    // provider and otherwise uses AWS-LC.
+    let provider = CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
+    let tls = HttpsConnectorBuilder::new()
+        .with_provider_and_webpki_roots(provider)
+        .expect("the TLS provider must support the default protocol versions");
+    build_app_with_upgrade_tls(config, tls)
 }
 
 fn build_app_with_upgrade_tls(config: Config, tls: HttpsConnectorBuilder<WantsSchemes>) -> Router {
@@ -91,10 +105,10 @@ fn upgrade_client(
 
 #[cfg(test)]
 mod tests {
+    use rustls::{AlertDescription, ClientConfig, RootCertStore, ServerConfig};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
     use tokio_rustls::TlsAcceptor;
-    use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig, crypto::aws_lc_rs};
 
     use super::*;
 
@@ -117,6 +131,35 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn websocket_upgrade_rejects_an_untrusted_upstream_certificate() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = format!("https://{}", upstream.local_addr().unwrap());
+        let (acceptor, _) = loopback_tls();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/chat", listener.local_addr().unwrap());
+        let app = build_app(Config::from_values("hunter2", &target).unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        // A 502 alone could also mean the proxy never reached TLS.
+        let handshake = async {
+            let (socket, _) = upstream.accept().await.unwrap();
+            let error = acceptor.accept(socket).await.unwrap_err();
+            assert!(matches!(
+                error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<rustls::Error>()),
+                Some(rustls::Error::AlertReceived(AlertDescription::UnknownCA))
+            ));
+        };
+        let ((), response) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(handshake, request_websocket_upgrade(&url))
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 502);
     }
 
     /// Trust only the ephemeral loopback certificate in this test.
@@ -175,7 +218,17 @@ mod tests {
     }
 
     async fn open_websocket(url: &str) {
-        let response = reqwest::Client::new()
+        let response = request_websocket_upgrade(url).await;
+        assert_eq!(response.status(), 101);
+        let mut stream = response.upgrade().await.unwrap();
+        stream.write_all(&[0x89, 0x80, 1, 2, 3, 4]).await.unwrap();
+        let mut pong = [0; 2];
+        stream.read_exact(&mut pong).await.unwrap();
+        assert_eq!(pong, [0x8a, 0]);
+    }
+
+    async fn request_websocket_upgrade(url: &str) -> reqwest::Response {
+        reqwest::Client::new()
             .get(url)
             .header("cookie", format!("mba={}", blake3::hash(b"hunter2")))
             .header("connection", "Upgrade")
@@ -184,12 +237,6 @@ mod tests {
             .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
             .send()
             .await
-            .unwrap();
-        assert_eq!(response.status(), 101);
-        let mut stream = response.upgrade().await.unwrap();
-        stream.write_all(&[0x89, 0x80, 1, 2, 3, 4]).await.unwrap();
-        let mut pong = [0; 2];
-        stream.read_exact(&mut pong).await.unwrap();
-        assert_eq!(pong, [0x8a, 0]);
+            .unwrap()
     }
 }

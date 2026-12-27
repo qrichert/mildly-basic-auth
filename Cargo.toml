@@ -38,6 +38,9 @@ hyper-rustls = { version = "0.27.9", features = ["http1", "webpki-roots"] }
 # Give upgrades their own Hyper client so they cannot reuse a pooled
 # HTTP/2 connection from an ordinary request.
 hyper-util = { version = "0.1.20", features = ["client-legacy", "http1", "tokio"] }
+# Select the WebSocket client's TLS provider explicitly while honoring
+# the embedding application's choice.
+rustls = "0.23.49"
 # Async runtime.
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net"] }
 
