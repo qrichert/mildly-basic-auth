@@ -1,0 +1,43 @@
+# Caddy -> Auth-Gate -> Docs
+#
+# docker compose -f reverse-proxy.compose.yml up
+# Open http://localhost
+# Password: admin1234
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - 80:80
+    depends_on:
+      - auth-gate
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+
+  auth-gate:
+    image: qrichert/mildly-basic-auth:latest
+    restart: unless-stopped
+    depends_on:
+      - docs
+    expose:
+      - "8000"
+    environment:
+      MBA_UPSTREAM: http://docs:4000
+      MBA_PASSWORD: "admin1234"
+
+  docs:
+    image: traefik/whoami
+    restart: unless-stopped
+    command:
+      - "--port=4000"
+    expose:
+      - "4000"
+
+configs:
+  caddyfile:
+    content: |
+      :80 {
+          reverse_proxy auth-gate:8000
+      }

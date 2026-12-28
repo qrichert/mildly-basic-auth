@@ -27,10 +27,10 @@ services:
     ports:
       - "80:8000"
     environment:
-      # 3. Set a password.
-      MBA_PASSWORD: "Tr0ub4dor&3"
-      # 4. Tell it where to forward authenticated traffic.
+      # 3. Tell it where to forward authenticated traffic.
       MBA_UPSTREAM: http://<service>:<port>
+      # 4. Set a password.
+      MBA_PASSWORD: "Tr0ub4dor&3"
       # More options available, read below...
 ```
 
@@ -98,8 +98,8 @@ services:
     ports:
       - "80:8000"
     environment:
-      MBA_PASSWORD: "Tr0ub4dor&3"
       MBA_UPSTREAM: http://app:2001
+      MBA_PASSWORD: "Tr0ub4dor&3"
   app:
     image: traefik/whoami
     command:
@@ -126,9 +126,9 @@ services:
     ports:
       - "80:8000"
     environment:
+      MBA_UPSTREAM: http://app:2001
       MBA_PASSWORD_ALICE: ${ALICE_PASSWORD:?set a strong password}
       MBA_PASSWORD_BOB: ${BOB_PASSWORD:?set a strong password}
-      MBA_UPSTREAM: http://app:2001
   app:
     image: traefik/whoami
     command:
@@ -160,8 +160,8 @@ services:
     image: qrichert/mildly-basic-auth:latest
     environment:
       MBA_ADDRESS: 0.0.0.0:4630
-      MBA_PASSWORD: ${MBA_PASSWORD:?set a strong password}
       MBA_UPSTREAM: http://app:2001
+      MBA_PASSWORD: ${MBA_PASSWORD:?set a strong password}
   app:
     image: traefik/whoami
     command:
@@ -182,7 +182,7 @@ It is a single static binary. Install it as described in the
 variables (it binds `0.0.0.0:8000` by default):
 
 ```console
-$ MBA_PASSWORD='…' MBA_UPSTREAM='http://127.0.0.1:2001' mildly-basic-auth
+$ MBA_UPSTREAM='http://127.0.0.1:2001' MBA_PASSWORD='…' mildly-basic-auth
 ```
 
 Bind each protected upstream to localhost or block its port with a
@@ -195,8 +195,8 @@ authentication.
 
 | Variable       | Required | Description                                        |
 | -------------- | -------- | -------------------------------------------------- |
-| `MBA_PASSWORD` | yes\*    | A password. Any configured password grants access. |
 | `MBA_UPSTREAM` | yes      | Absolute `http(s)://host[:port]` to forward to.    |
+| `MBA_PASSWORD` | yes\*    | A password. Any configured password grants access. |
 
 ### General
 

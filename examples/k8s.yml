@@ -1,0 +1,94 @@
+# Auth-Gate -> Docs
+#
+# kubectl apply -f k8s.yml
+# kubectl port-forward service/auth-gate 8080:80
+# Open http://localhost:8080
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: auth-gate-secrets
+data:
+  password: ZG9udC1kZWNvZGUtbWU=
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-gate-deployment
+  labels:
+    app: auth-gate
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: auth-gate
+  template:
+    metadata:
+      labels:
+        app: auth-gate
+    spec:
+      containers:
+        - name: auth-gate
+          image: qrichert/mildly-basic-auth:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: MBA_UPSTREAM
+              value: http://docs:4000
+            - name: MBA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-gate-secrets
+                  key: password
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-gate
+spec:
+  selector:
+    app: auth-gate
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8000
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-deployment
+  labels:
+    app: docs
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: docs
+  template:
+    metadata:
+      labels:
+        app: docs
+    spec:
+      containers:
+        - name: docs
+          image: traefik/whoami
+          args:
+            - "--port=4000"
+          ports:
+            - containerPort: 4000
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs
+spec:
+  selector:
+    app: docs
+  ports:
+    - protocol: TCP
+      port: 4000
+      targetPort: 4000

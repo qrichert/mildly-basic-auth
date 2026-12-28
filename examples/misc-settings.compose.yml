@@ -1,0 +1,39 @@
+# Auth-Gate -> Docs
+#
+# docker compose -f misc-settings.compose.yml up
+# Open http://localhost
+# Password: friend or mellon
+
+services:
+  auth-gate:
+    image: qrichert/mildly-basic-auth:latest
+    restart: unless-stopped
+    ports:
+      - "80:8888"
+    depends_on:
+      - docs
+    expose:
+      - "8888"
+    environment:
+      MBA_ADDRESS: "0.0.0.0:8888"
+      MBA_UPSTREAM: http://docs:4000
+      MBA_PASSWORD_ENGLISH: "friend"
+      MBA_PASSWORD_ELVISH: "mellon"
+      MBA_TEMPLATE_PAGE_TITLE: "Fly, you fools!"
+      MBA_TEMPLATE_PASSWORD_PLACEHOLDER: "Speak, friend, and enter"
+      MBA_TEMPLATE_SUBMIT_BUTTON_TEXT: "YOU SHALL NOT PASS!"
+      MBA_TEMPLATE_ICON: |
+        <div
+          style="margin: 0 auto; font-size: 2.2rem; line-height: 2.3rem;"
+          aria-hidden="true"
+        >
+          🦖🧙‍♂️
+        </div>
+
+  docs:
+    image: traefik/whoami
+    restart: unless-stopped
+    command:
+      - "--port=4000"
+    expose:
+      - "4000"
