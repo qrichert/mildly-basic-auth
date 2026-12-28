@@ -21,6 +21,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
 
 [dependencies]
 # Web framework: routing, middleware, request/response types.
+# Also a transitive dependency via `axum-reverse-proxy`.
 axum = "0.8.9"
 # The streaming reverse proxy strips hop-by-hop headers while
 # preserving WebSocket upgrades.
@@ -31,12 +32,17 @@ blake3 = "1.8.9"
 # too, so `mba` can't be smuggled past stripping as `m%62a`).
 cookie = { version = "0.18.4", features = ["percent-encode"] }
 # Parse the `application/x-www-form-urlencoded` login body (no serde).
+# Also a transitive dependency via `axum` and `axum-reverse-proxy`,
+# plus `reqwest` in tests.
 form_urlencoded = "1.2.3"
 # Keep the proxy's trusted roots but restrict TLS upgrades to HTTP/1.1
 # so negotiating HTTP/2 cannot strip the WebSocket handshake.
+# Also a transitive dependency via `axum-reverse-proxy`.
 hyper-rustls = { version = "0.27.11", features = ["http1", "webpki-roots"] }
 # Give upgrades their own Hyper client so they cannot reuse a pooled
 # HTTP/2 connection from an ordinary request.
+# Also a transitive dependency via `axum`, `axum-reverse-proxy` and
+# `hyper-rustls`, plus `reqwest` in tests.
 hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"] }
 # Encode raw UTF-8 in login redirects without changing URL escapes.
 # Also a transitive dependency via `axum`, `axum-reverse-proxy`,
@@ -44,8 +50,13 @@ hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"
 percent-encoding = "2.3.2"
 # Select the WebSocket client's TLS provider explicitly while honoring
 # the embedding application's choice.
+# Also a transitive dependency via `axum-reverse-proxy` and
+# `hyper-rustls`, plus `tokio-rustls` in tests.
 rustls = "0.23.49"
 # Async runtime.
+# Also a transitive dependency via `axum`, `axum-reverse-proxy`,
+# `hyper-rustls` and `hyper-util`, plus `reqwest` and `tokio-rustls`
+# in tests.
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net"] }
 
 [dev-dependencies]
@@ -56,4 +67,6 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 reqwest = { version = "0.13.5", default-features = false }
 # Serve a TLS upstream that prefers HTTP/2 to exercise the proxy's
 # protocol negotiation during a WebSocket handshake.
+# Also a transitive production dependency via `axum-reverse-proxy`
+# and `hyper-rustls`.
 tokio-rustls = "0.26.6"
