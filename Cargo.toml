@@ -38,6 +38,10 @@ hyper-rustls = { version = "0.27.11", features = ["http1", "webpki-roots"] }
 # Give upgrades their own Hyper client so they cannot reuse a pooled
 # HTTP/2 connection from an ordinary request.
 hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"] }
+# Encode raw UTF-8 in login redirects without changing URL escapes.
+# Also a transitive dependency via `axum`, `axum-reverse-proxy`,
+# `cookie` and `form_urlencoded`, plus `reqwest` in tests.
+percent-encoding = "2.3.2"
 # Select the WebSocket client's TLS provider explicitly while honoring
 # the embedding application's choice.
 rustls = "0.23.49"

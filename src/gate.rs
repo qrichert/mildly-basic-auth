@@ -6,6 +6,8 @@
 //! authenticated requests without reading the body, preserving
 //! streaming, `WebSockets` and SSE.
 
+use std::borrow::Cow;
+
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{ALLOW, COOKIE, HOST, MAX_FORWARDS, SET_COOKIE};
@@ -16,6 +18,7 @@ use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use blake3::Hash;
 use cookie::Cookie;
+use percent_encoding::{CONTROLS, utf8_percent_encode};
 
 use crate::config::Config;
 
@@ -139,10 +142,13 @@ async fn handle_login(
 /// Redirect/Get), so the follow-up GET is proxied through.
 fn login_success(parts: &Parts, session: &Hash) -> Response {
     let location = parts.uri.path_and_query().map_or("/", |pq| pq.as_str());
+    // The request URI can contain raw UTF-8, but `Redirect` requires
+    // ASCII. Keep URL separators and existing percent escapes intact.
+    let location: Cow<'_, str> = utf8_percent_encode(location, CONTROLS).into();
     let secure = is_https(&parts.headers);
     (
         [(SET_COOKIE, build_set_cookie(session, secure))],
-        Redirect::to(location),
+        Redirect::to(&location),
     )
         .into_response()
 }

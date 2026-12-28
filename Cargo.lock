@@ -847,6 +847,7 @@ dependencies = [
  "form_urlencoded",
  "hyper-rustls",
  "hyper-util",
+ "percent-encoding",
  "rcgen",
  "reqwest",
  "rustls",

@@ -212,6 +212,26 @@ async fn correct_password_sets_cookie_and_redirects_preserving_query() {
 }
 
 #[tokio::test]
+async fn login_redirect_encodes_raw_utf8_and_preserves_existing_escapes() {
+    let h = spawn().await;
+    // Send the target verbatim because `reqwest` encodes it for us.
+    let body = login_body(PASSWORD);
+    let request = format!(
+        "POST /café/%2f?q=été+2026&next=%2Fdocs HTTP/1.1\r\n\
+         Host: {}\r\nContent-Type: {FORM}\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        h.authority,
+        body.len(),
+    );
+    let response = raw_request(&h.authority, &request).await;
+
+    assert_eq!(response.lines().next(), Some("HTTP/1.1 303 See Other"));
+    assert!(
+        response.contains("\r\nlocation: /caf%C3%A9/%2f?q=%C3%A9t%C3%A9+2026&next=%2Fdocs\r\n")
+    );
+}
+
+#[tokio::test]
 async fn each_configured_password_logs_in_with_its_own_cookie() {
     let h = spawn_with_passwords(&["hunter2", "swordfish"]).await;
 
