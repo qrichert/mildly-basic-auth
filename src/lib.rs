@@ -37,11 +37,17 @@ use rustls::crypto::{CryptoProvider, aws_lc_rs};
 ///
 /// # Panics
 ///
-/// Panics if the installed TLS provider does not support any of the
-/// default protocol versions in `rustls`.
+/// The regular proxy initializes TLS even for HTTP upstreams. If your
+/// application enables both `aws-lc-rs` and `ring` in `rustls`, or
+/// enables `custom-provider`, call [`CryptoProvider::install_default`]
+/// before building the app. Otherwise `rustls` panics because it cannot
+/// select a provider.
+///
+/// Also panics if the provider is incompatible with the default TLS
+/// versions in `rustls`.
 pub fn build_app(config: Config) -> Router {
-    // Match the regular proxy client, which honors the application's
-    // provider and otherwise uses AWS-LC.
+    // Honor the application's provider. The AWS-LC fallback applies
+    // only to WebSocket upgrades and leaves the process default alone.
     let provider = CryptoProvider::get_default()
         .cloned()
         .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()));
